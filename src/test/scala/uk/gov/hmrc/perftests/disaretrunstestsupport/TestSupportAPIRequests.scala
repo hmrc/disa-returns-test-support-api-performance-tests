@@ -24,7 +24,7 @@ import uk.gov.hmrc.perftests.disaretrunstestsupport.constant.AppConfig._
 import uk.gov.hmrc.perftests.disaretrunstestsupport.constant.Headers.headers
 
 import java.time.format.DateTimeFormatter
-import java.time.{Instant, LocalDate, ZoneOffset}
+import java.time.*
 import java.util.Locale
 
 object TestSupportAPIRequests extends ServicesConfiguration {
@@ -51,7 +51,9 @@ object TestSupportAPIRequests extends ServicesConfiguration {
 
   val verifyReconciliationReportScenario: HttpRequestBuilder =
     http("Verify Reconciliation Report")
-      .get(s"$disaReturnsStubsBaseUrl/monthly/#{zRef}/$currentTaxYear/$currentMonth/results?limit=10")
+      .get(
+        s"$disaReportingStubsBaseUrl/monthly/#{zRef}/$currentTaxYear/$currentMonth/results?limit=10"
+      )
       .headers(headers)
       .check(status.is(200))
       .check(jsonPath("$.returnResults[*]").count.is(6))
