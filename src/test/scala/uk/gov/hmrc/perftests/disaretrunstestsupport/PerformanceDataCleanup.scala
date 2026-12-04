@@ -16,7 +16,7 @@
 
 package uk.gov.hmrc.perftests.disaretrunstestsupport
 
-import uk.gov.hmrc.perftests.disaretrunstestsupport.constant.AppConfig.{disaReturnsBaseUrl, disaReturnsStubsBaseUrl}
+import uk.gov.hmrc.perftests.disaretrunstestsupport.constant.AppConfig.*
 
 import java.io.IOException
 import java.net.URI
@@ -41,9 +41,9 @@ class PerformanceDataCleanup {
       .flatMap { batch =>
         Seq(
           cleanupAt(
-            s"$disaReturnsStubsBaseUrl/test-only/reconciliation-report-data/cleanup",
+            s"$disaReportingStubsBaseUrl/test-only/reconciliation-report-data/cleanup",
             batch,
-            "disa-returns-stubs reconciliation report data"
+            "disa-reporting-stubs reconciliation report data"
           ),
           cleanupAt(
             s"$disaReturnsStubsBaseUrl/test-only/reporting-window-overrides/cleanup",
