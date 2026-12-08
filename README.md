@@ -8,38 +8,35 @@ Performance test suite for the DISA Returns Test Support API, using [performance
 
 Start Mongo Docker container following instructions from the [MDTP Handbook](https://docs.tax.service.gov.uk/mdtp-handbook/documentation/developer-set-up/set-up-mongodb.html).
 
-Start `DISA_RETURNS` services as follows:
+Start the DISA Returns performance profile:
 
 ```bash
-sm2 --start PUSH_PULL_NOTIFICATIONS_API --appendArgs '{"PUSH_PULL_NOTIFICATIONS_API": ["-Dallowlisted.useragents.0=api-subscription-fields","-Dallowlisted.useragents.1=disa-returns","-DvalidateHttpsCallbackUrl=false"]}'
-
-sm2 --start DISA_RETURNS_ALL --appendArgs '{
-  "DISA_RETURNS_TEST_SUPPORT_API": [
-    "-Dfeatures.enrolment-verification-enabled=false",
-    "-Dfeatures.strict-z-reference-validation-enabled=false"
-  ],
-  "DISA_RETURNS": [
-    "-Dfeatures.strict-z-reference-validation-enabled=false",
-    "-Dapplication.router=testOnlyDoNotUseInAppConf.Routes"
-  ],
+sm2 --start DISA_RETURNS_PERFORMANCE_ALL --appendArgs '{
   "DISA_RETURNS_STUBS": [
-    "-Dapplication.router=testOnlyDoNotUseInAppConf.Routes"
+    "-Dplay.http.router=testOnlyDoNotUseInAppConf.Routes"
   ]
 }'
 ```
 
-`DISA_RETURNS_TEST_SUPPORT_API` needs enrolment verification disabled because the suite shares one bearer token across
-Z-references. It and `DISA_RETURNS` need strict Z-reference validation disabled for references containing five to eight
-digits. The test-only routers on `DISA_RETURNS` and `DISA_RETURNS_STUBS` provide the cleanup endpoints. `AUTH_LOGIN_API`
-is also required and is included in `DISA_RETURNS_ALL`.
+The profile includes `AUTH_LOGIN_API` and `DISA_REPORTING_STUBS`. Use builds that include the Reporting Stubs
+reconciliation routes and the Test Support API changes that call them. Until those builds are available, run the
+affected checkouts from source.
 
-Each injected user gets a unique Z-reference. The two journeys use separate finite ranges from the staging-only 4-to-8
-digit namespace. One bearer token is created during setup and shared by all references.
+When running from source, pass these settings to `sbt` before `run`:
 
-Cleanup runs before and after the simulation using bulk `POST` requests in batches of 5,000:
+- `-Dfeatures.enrolment-verification-enabled=false` on `disa-returns-test-support-api`. The performance suite shares
+  one bearer token across Z-references. Leave enrolment verification enabled for `disa-returns-api-tests`.
+- `-Dfeatures.strict-z-reference-validation-enabled=false` on `disa-returns-test-support-api` and `disa-returns` to
+  allow references with five to eight digits.
+- `-Dapplication.router=testOnlyDoNotUseInAppConf.Routes` on `disa-returns`, `disa-returns-stubs`, and
+  `disa-reporting-stubs` for cleanup.
+
+Each injected user gets a unique Z-reference. The two journeys use separate ranges of four- to eight-digit references.
+
+Cleanup runs before and after the simulation using bulk `POST` requests in batches of 1,000:
 
 - `/test-only/monthly` on `DISA_RETURNS`
-- `/test-only/reconciliation-report-data/cleanup` on `DISA_RETURNS_STUBS`
+- `/test-only/reconciliation-report-data/cleanup` on `DISA_REPORTING_STUBS`
 - `/test-only/reporting-window-overrides/cleanup` on `DISA_RETURNS_STUBS`
 
 Cleanup is scoped to allocated references and reports all failures together. Do not overlap suite executions.
@@ -59,11 +56,12 @@ Do **NOT** run a full performance test against staging from your local machine. 
 - `POST /monthly/:zReference/reconciliation`
 - `PUT /monthly/:zReference/reporting-window-override`
 
-The reconciliation route no longer includes tax-year or month URL segments. Reporting-window override payloads are
-generated around the current instant. Smoke runs also verify downstream semantics directly against the current
-`DISA_RETURNS_STUBS` contracts: the reconciliation results response contains the six generated results, and the overridden
-reporting-window status has `reportingWindowOpen` equal to `true`. These verification reads are not included in full
-load runs.
+Reporting-window override payloads are generated around the current instant. Smoke runs also verify:
+
+- `GET /monthly/:zReference/:taxYear/:month/results` on `DISA_REPORTING_STUBS` returns the six generated issues.
+- `GET /disa-returns-submission/reporting-window/status/:zReference` on `DISA_RETURNS_STUBS` returns `reportingWindowOpen: true`.
+
+Full load runs skip these verification reads.
 
 ### Bash Scripts
 
