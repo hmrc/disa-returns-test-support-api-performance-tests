@@ -58,15 +58,24 @@ object TestSupportAPIRequests extends ServicesConfiguration {
       .check(status.is(200))
       .check(jsonPath("$.returnResults[*]").count.is(6))
 
-  val setReportingWindowOverrideScenario: HttpRequestBuilder =
-    http("Set Reporting Window Override")
-      .put(s"$disaReturnsTestSupportBaseUrl/monthly/#{zRef}/reporting-window-override")
+  private val reportingWindowOverrideBody = StringBody { _ =>
+    val now = Instant.now()
+    s"""{"startDate":"${now.minusSeconds(60)}","endDate":"${now.plusSeconds(3600)}"}"""
+  }
+
+  private def reportingWindowOverride(name: String, zReference: String): HttpRequestBuilder =
+    http(name)
+      .put(s"$disaReturnsTestSupportBaseUrl/monthly/$zReference/reporting-window-override")
       .headers(headers)
-      .body(StringBody { _ =>
-        val now = Instant.now()
-        s"""{"startDate":"${now.minusSeconds(60)}","endDate":"${now.plusSeconds(3600)}"}"""
-      })
+      .body(reportingWindowOverrideBody)
+
+  val setReportingWindowOverrideScenario: HttpRequestBuilder =
+    reportingWindowOverride("Set Reporting Window Override", "#{zRef}")
       .check(status.is(204))
+
+  def rejectUnassignedReference(zReference: String): HttpRequestBuilder =
+    reportingWindowOverride("Reject reporting-window override for an unassigned Z-reference", zReference)
+      .check(status.is(403), jsonPath("$.code").is("AGENT_CLIENT_RELATIONSHIP_NOT_FOUND"))
 
   val verifyReportingWindowOpenScenario: HttpRequestBuilder =
     http("Verify Reporting Window Is Open")
