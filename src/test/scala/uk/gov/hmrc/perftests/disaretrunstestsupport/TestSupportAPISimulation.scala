@@ -25,8 +25,9 @@ class TestSupportAPISimulation extends PerformanceTestRunner {
 
   private val reconciliationJourneyId = "monthly-return-test-support-api-journey"
   private val overrideJourneyId       = "reporting-window-override-journey"
-  private val reservedZReferences     = Set("Z1400", "Z1500", "Z1503")
-  private val namespaceSize           = 100000000 - reservedZReferences.size
+  private val firstZReference         = 400000
+  private val namespaceSize           = 400000
+  private val unassignedZReference    = "Z799999"
 
   private def userCount(journeyId: String): Int =
     definitions(labels)
@@ -57,22 +58,18 @@ class TestSupportAPISimulation extends PerformanceTestRunner {
     s"Required $totalCount Z-references exceed the $namespaceSize available references"
   )
 
-  private val zReferences             = Iterator
-    .from(0)
-    .map(value => f"Z$value%04d")
-    .filterNot(reservedZReferences)
-    .take(totalCount.toInt)
-    .toVector
+  private val zReferences             = Vector.tabulate(totalCount.toInt)(index => f"Z${firstZReference + index}%06d")
+  private val cleanupZReferences      = zReferences ++ Option.when(runSingleUserJourney)(unassignedZReference)
   private val performanceDataCleanup  = new PerformanceDataCleanup
   private var authenticatedReferences = Vector.empty[Map[String, String]]
 
   before {
-    performanceDataCleanup.cleanup(zReferences)
+    performanceDataCleanup.cleanup(cleanupZReferences)
     authenticatedReferences = createAuthenticatedReferences(zReferences)
   }
 
   after {
-    performanceDataCleanup.cleanup(zReferences)
+    performanceDataCleanup.cleanup(cleanupZReferences)
   }
 
   private def references(offset: Int, count: Int): Iterator[Map[String, String]] =
@@ -98,7 +95,8 @@ class TestSupportAPISimulation extends PerformanceTestRunner {
     feed(references(offset = reconciliationCount, count = overrideCount)).actionBuilders*
   ).withRequests(
     (Seq(setReportingWindowOverrideScenario) ++
-      Option.when(runSingleUserJourney)(verifyReportingWindowOpenScenario))*
+      (if (runSingleUserJourney) Seq(verifyReportingWindowOpenScenario, rejectUnassignedReference(unassignedZReference))
+       else Nil))*
   )
 
   runSimulation()

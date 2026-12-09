@@ -8,30 +8,23 @@ Performance test suite for the DISA Returns Test Support API, using [performance
 
 Start Mongo Docker container following instructions from the [MDTP Handbook](https://docs.tax.service.gov.uk/mdtp-handbook/documentation/developer-set-up/set-up-mongodb.html).
 
-Start the DISA Returns performance profile:
+Start the standard DISA Returns profile:
 
 ```bash
-sm2 --start DISA_RETURNS_PERFORMANCE_ALL --appendArgs '{
-  "DISA_RETURNS_STUBS": [
-    "-Dplay.http.router=testOnlyDoNotUseInAppConf.Routes"
-  ]
-}'
+sm2 --start DISA_RETURNS_ALL
 ```
 
-The profile includes `AUTH_LOGIN_API` and `DISA_REPORTING_STUBS`. Use builds that include the Reporting Stubs
-reconciliation routes and the Test Support API changes that call them. Until those builds are available, run the
-affected checkouts from source.
+The profile includes `AUTH_LOGIN_API` and `DISA_REPORTING_STUBS`. Use builds that support the six-digit test references.
+Until those builds are available, run the affected checkouts from source.
 
 When running from source, pass these settings to `sbt` before `run`:
 
-- `-Dfeatures.enrolment-verification-enabled=false` on `disa-returns-test-support-api`. The performance suite shares
-  one bearer token across Z-references. Leave enrolment verification enabled for `disa-returns-api-tests`.
-- `-Dfeatures.strict-z-reference-validation-enabled=false` on `disa-returns-test-support-api` and `disa-returns` to
-  allow references with five to eight digits.
 - `-Dapplication.router=testOnlyDoNotUseInAppConf.Routes` on `disa-returns`, `disa-returns-stubs`, and
   `disa-reporting-stubs` for cleanup.
 
-Each injected user gets a unique Z-reference. The two journeys use separate ranges of four- to eight-digit references.
+Leave enrolment verification and agent authentication enabled. Each injected user gets a unique reference from
+`Z400000`–`Z799999`. Setup creates one agent bearer token per batch of up to 250 references, with a delegated
+enrolment for each member of the batch.
 
 Cleanup runs before and after the simulation using bulk `POST` requests in batches of 1,000:
 
@@ -60,6 +53,7 @@ Reporting-window override payloads are generated around the current instant. Smo
 
 - `GET /monthly/:zReference/:taxYear/:month/results` on `DISA_REPORTING_STUBS` returns the six generated issues.
 - `GET /disa-returns-submission/reporting-window/status/:zReference` on `DISA_RETURNS_STUBS` returns `reportingWindowOpen: true`.
+- An override for an unassigned Z-reference returns `403`.
 
 Full load runs skip these verification reads.
 

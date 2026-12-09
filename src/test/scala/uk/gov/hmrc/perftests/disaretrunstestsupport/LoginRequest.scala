@@ -21,40 +21,55 @@ import uk.gov.hmrc.perftests.disaretrunstestsupport.constant.AppConfig.ggSignInU
 import java.net.URI
 import java.net.http.HttpRequest.BodyPublishers
 import java.net.http.HttpResponse.BodyHandlers
-import java.net.http.{HttpClient, HttpRequest}
+import java.net.http.{HttpClient, HttpRequest, HttpResponse}
 import java.time.Duration
 import java.util.UUID
-import scala.util.control.NonFatal
+import java.util.concurrent.{CompletableFuture, ExecutionException}
 
 object LoginRequest {
 
-  private val bearerTokenPattern = "(?i)^Bearer\\s+\\S+$".r
+  private val bearerTokenPattern  = "(?i)^Bearer\\s+\\S+$".r
+  private val zReferencesPerAgent = 250 // Staging Auth normally caches up to 500 delegated enrolments per session.
+  private val concurrentLogins    = 5
 
   private val httpClient = HttpClient
     .newBuilder()
     .connectTimeout(Duration.ofSeconds(10))
     .build()
 
-  def createAuthenticatedReferences(zReferences: Seq[String]): Vector[Map[String, String]] = {
-    require(zReferences.nonEmpty, "Cannot authenticate without Z-references")
+  def createAuthenticatedReferences(zReferences: Seq[String]): Vector[Map[String, String]] =
+    try
+      zReferences
+        .grouped(zReferencesPerAgent)
+        .grouped(concurrentLogins)
+        .flatMap { batches =>
+          val pending = batches.map(references => references -> login(references))
+          pending.flatMap { case (references, loginResult) =>
+            val bearerToken = loginResult.get()
+            references.map(zReference => Map("zRef" -> zReference, "bearerToken" -> bearerToken))
+          }
+        }
+        .toVector
+    catch {
+      case exception: InterruptedException =>
+        Thread.currentThread().interrupt()
+        throw new IllegalStateException("Bearer-token login setup was interrupted", exception)
+      case exception: ExecutionException   =>
+        throw new IllegalStateException("Bearer-token login setup failed", exception.getCause)
+    }
 
-    val loginZReference = zReferences.head
-    val request         = HttpRequest
+  private def login(zReferences: Seq[String]): CompletableFuture[String] = {
+    val request = HttpRequest
       .newBuilder(URI.create(ggSignInUrl))
       .timeout(Duration.ofSeconds(30))
       .header("Content-Type", "application/json")
-      .POST(BodyPublishers.ofString(authRequestPayload(loginZReference)))
+      .POST(BodyPublishers.ofString(authRequestPayload(zReferences)))
       .build()
-    val response        =
-      try httpClient.send(request, BodyHandlers.ofString())
-      catch {
-        case exception: InterruptedException =>
-          Thread.currentThread().interrupt()
-          throw new IllegalStateException("Bearer-token login setup was interrupted", exception)
-        case NonFatal(exception)             =>
-          throw new IllegalStateException(s"Bearer-token login setup failed: ${exception.getMessage}", exception)
-      }
 
+    httpClient.sendAsync(request, BodyHandlers.ofString()).thenApply(readBearerToken)
+  }
+
+  private def readBearerToken(response: HttpResponse[String]): String = {
     if (response.statusCode() != 201)
       throw new IllegalStateException(
         s"Bearer-token login setup failed: status=${response.statusCode()}, body=${response.body()}"
@@ -66,24 +81,32 @@ object LoginRequest {
         "Bearer-token login setup failed: response did not contain a valid Authorization Bearer header"
       )
 
-    zReferences.map(zReference => Map("zRef" -> zReference, "bearerToken" -> bearerToken)).toVector
+    bearerToken
   }
 
-  private def authRequestPayload(zReference: String): String =
+  private def authRequestPayload(zReferences: Seq[String]): String = {
+    val delegatedEnrolments = zReferences
+      .map { reference =>
+        s"""{"key":"HMRC-DISA-ORG","identifiers":[{"key":"ZREF","value":"$reference"}],"delegatedAuthRule":"disa-auth"}"""
+      }
+      .mkString(",")
+
     s"""{
-  "affinityGroup": "Organisation",
-  "credId": "${UUID.randomUUID()}",
+  "affinityGroup": "Agent",
+  "credId": "disa-returns-test-support-perf-${UUID.randomUUID()}",
   "credentialStrength": "strong",
   "excludeGnapToken": true,
   "enrolments": [
     {
-      "key": "HMRC-DISA-ORG",
+      "key": "HMRC-AS-AGENT",
       "identifiers": [{
-        "key": "ZREF",
-        "value": "$zReference"
+        "key": "AgentReferenceNumber",
+        "value": "TARN0${zReferences.head.tail}"
       }],
       "state": "Activated"
     }
-  ]
+  ],
+  "delegatedEnrolments": [$delegatedEnrolments]
 }"""
+  }
 }
